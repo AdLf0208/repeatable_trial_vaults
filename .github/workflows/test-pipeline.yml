@@ -1,0 +1,138 @@
+# Test-grade GitHub Actions probe (owner-requested, branch-only).
+# Proves hosted Actions can run this port's pipeline style end-to-end:
+#   job 1 (ladder): fmt --check, cargo test, clippy -D warnings, with the
+#     pin SDK fetched from dl.playhorizon.dev (api-source slice only; the
+#     api/runtime/engine slices are needed for fits/game legs, not unit tests).
+#   job 2 (e2e):    closest feasible in-repo e2e attempt (tools/e2e.sh needs
+#     a launcher-built game + prepared 26.3 resources, which hosted runners
+#     do not have; the failure is captured honestly, never faked).
+# Branch-only by design: this file must never reach main without owner review.
+name: test-pipeline
+"on":
+  push:
+    branches: [test/github-actions-probe]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: test-pipeline-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ladder:
+    name: ladder (fmt/test/clippy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Free disk (hosted images are 14 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/lib/android || true
+          df -h / | tail -n 1
+      - name: Rust 1.99.1 + clippy + rustfmt (pinned, never floating stable)
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.99.1 --profile minimal --component clippy,rustfmt
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustc --version && cargo --version && cargo clippy --version && cargo fmt --version
+      - name: Cache cargo registry + target (keyed on Cargo.lock if present, else Cargo.toml)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+      - name: Pin facts (SDK pin read from horizon-mod.toml [native].horizon)
+        run: |
+          pin=$(python3 -c "import tomllib;print(tomllib.load(open('horizon-mod.toml','rb'))['native']['horizon'])")
+          echo "SDK_PIN=$pin" >> "$GITHUB_ENV"
+          echo "pin: $pin"
+      - name: Fetch + verify the pin SDK api-source slice into .horizon/sdk/api
+        run: |
+          base="https://dl.playhorizon.dev/sdk-$SDK_PIN"
+          mkdir -p .sdk-cache .horizon/sdk/api
+          curl -fsSLO "$base/sdk.json"
+          curl -fsSLO "$base/SHA256SUMS"
+          curl -fsSLO "$base/api-source.tar.xz"
+          mv sdk.json SHA256SUMS api-source.tar.xz .sdk-cache/
+          grep '  api-source.tar.xz$' .sdk-cache/SHA256SUMS | (cd .sdk-cache && sha256sum -c --quiet -)
+          tar -xJf .sdk-cache/api-source.tar.xz -C .horizon/sdk/api
+          test -f .horizon/sdk/api/crates/horizon-mod-api/Cargo.toml
+          echo "SDK api-source materialised at .horizon/sdk/api (crates/horizon-mod-api present)"
+      - name: fmt --check
+        shell: bash
+        run: |
+          set +e
+          "$HOME/.cargo/bin/cargo" fmt --check 2>&1 | tee "$RUNNER_TEMP/fmt.log"
+          code=${PIPESTATUS[0]}
+          echo "EXIT:$code" | tee -a "$RUNNER_TEMP/fmt.log"
+          exit $code
+      - name: cargo test
+        shell: bash
+        run: |
+          set +e
+          "$HOME/.cargo/bin/cargo" test 2>&1 | tee "$RUNNER_TEMP/unit.log"
+          code=${PIPESTATUS[0]}
+          echo "EXIT:$code" | tee -a "$RUNNER_TEMP/unit.log"
+          exit $code
+      - name: cargo clippy -D warnings
+        shell: bash
+        run: |
+          set +e
+          "$HOME/.cargo/bin/cargo" clippy --all-targets -- -D warnings 2>&1 | tee "$RUNNER_TEMP/clippy.log"
+          code=${PIPESTATUS[0]}
+          echo "EXIT:$code" | tee -a "$RUNNER_TEMP/clippy.log"
+          exit $code
+      - name: Upload ladder logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ladder-logs-${{ github.run_id }}
+          path: ${{ runner.temp }}/*.log
+          retention-days: 7
+          if-no-files-found: ignore
+  e2e:
+    name: e2e attempt (tools/e2e.sh)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Host diagnostics (what the in-repo e2e actually needs)
+        run: |
+          echo "host: $(uname -a)"
+          echo "glibc: $(ldd --version 2>&1 | head -n 1)"
+          echo "disk: $(df -h / | tail -n 1)"
+          echo "xvfb-run: $(command -v xvfb-run || echo MISSING)"
+          echo "jq: $(command -v jq || echo MISSING)"
+          echo "CTL=${CTL:-<unset>} GAME=${GAME:-<unset>} RES=${RES:-<unset>}"
+          echo "e2e.sh needs a launcher-built game binary + prepared 26.3 resources;"
+          echo "hosted runners have neither, so this leg is expected to fail at its"
+          echo "own prerequisite check. The exact failure is the evidence."
+          ls -la
+          test -d .horizon && echo ".horizon present (unexpected)" || echo ".horizon absent (no SDK/game fetched on this runner)"
+      - name: Attempt tools/e2e.sh (Xvfb if present; no packages installed)
+        shell: bash
+        run: |
+          set +e
+          if command -v xvfb-run >/dev/null 2>&1; then XV="xvfb-run -a"; else XV=""; echo "xvfb-run not found; running without X"; fi
+          timeout 600 $XV bash tools/e2e.sh >"$RUNNER_TEMP/e2e.log" 2>&1
+          code=$?
+          echo "EXIT:$code" >> "$RUNNER_TEMP/e2e.log"
+          cat "$RUNNER_TEMP/e2e.log"
+          exit $code
+      - name: Upload e2e log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-log-${{ github.run_id }}
+          path: ${{ runner.temp }}/e2e.log
+          retention-days: 7
+          if-no-files-found: ignore
