@@ -281,14 +281,14 @@ jobs:
         shell: bash
         run: |
           set +e
-          mkdir -p "$E2E_ROOT/scratch" "$PWD/.e2e-shots"
+          mkdir -p "$E2E_ROOT/scratch" "$PWD/e2e-shots"
           env GAME="$E2E_ROOT/exports/repeatable_trial_vaults/horizon-client" \
               CTL="$E2E_ROOT/exports/repeatable_trial_vaults/horizon-ctl" \
               CONTROL_GAME="$E2E_ROOT/exports/control/horizon-client" \
               RES="$RES_DIR" HORIZON_RES="$RES_DIR" \
               E2E_TMP="$E2E_ROOT/scratch" \
               SOCK="$E2E_ROOT/scratch/rtv-e2e.sock" GSOCK="$E2E_ROOT/scratch/rtv-e2e-guest.sock" \
-              SHOT_DIR="$PWD/.e2e-shots" LOG="$RUNNER_TEMP/e2e-transcript.log" \
+              SHOT_DIR="$PWD/e2e-shots" LOG="$RUNNER_TEMP/e2e-transcript.log" \
               timeout 2400 bash tools/e2e.sh > "$RUNNER_TEMP/e2e-human.log" 2>&1
           code=$?
           tail -n 40 "$RUNNER_TEMP/e2e-transcript.log" 2>/dev/null || tail -n 40 "$RUNNER_TEMP/e2e-human.log"
@@ -304,6 +304,6 @@ jobs:
             ${{ runner.temp }}/e2e-human.log
             ${{ runner.temp }}/native-build.log
             ${{ runner.temp }}/prepare.log
-            .e2e-shots/*.png
+            e2e-shots/*.png
           retention-days: 7
           if-no-files-found: ignore
