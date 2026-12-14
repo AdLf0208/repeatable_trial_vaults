@@ -131,9 +131,9 @@ jobs:
           [ -n "$icd" ] || { echo "::error::no lavapipe driver file"; exit 1; }
           { echo "DISPLAY=:90"; echo "VK_DRIVER_FILES=$icd"; echo "VK_ICD_FILENAMES=$icd"; } >> "$GITHUB_ENV"
           echo "lavapipe ICD: $icd"
-      - name: E2E root layout (workspace-local; launcher-game.sh equivalents) + pin facts
+      - name: E2E root layout (outside the port tree; launcher-game.sh equivalents) + pin facts
         run: |
-          E2E_ROOT="$PWD/.e2e"
+          E2E_ROOT="$RUNNER_TEMP/e2e-root"
           mkdir -p "$E2E_ROOT/root/data" "$E2E_ROOT/root/config" "$E2E_ROOT/root/home" "$E2E_ROOT/scratch"
           {
             echo "E2E_ROOT=$E2E_ROOT"
@@ -162,8 +162,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            .e2e/root/data/horizon-launcher/native
-            .e2e/root/data/horizon-launcher/rust
+            ${{ runner.temp }}/e2e-root/root/data/horizon-launcher/native
+            ${{ runner.temp }}/e2e-root/root/data/horizon-launcher/rust
           key: sdk-kept-${{ runner.os }}-${{ hashFiles('horizon-mod.toml') }}-v1
           restore-keys: |
             sdk-kept-${{ runner.os }}-
