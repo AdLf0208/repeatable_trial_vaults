@@ -12,10 +12,12 @@
 #      to test/github-actions-<mod>.
 #   3. The SDK pin is NEVER hardcoded here: it is read from
 #      horizon-mod.toml [native].horizon at run time.
-#   4. PINBUILT_LAUNCHER_* describe the test-only prerelease asset
-#      `test-pinbuilt-launcher` in THIS repo. Update the sha whenever the
-#      pin-built launcher is rebuilt (sha256 of the binary file itself).
-#      It is a test-only fallback, never a published mod artifact.
+#   4. The pin-built launcher fallback is BUILT ON THE RUNNER from the
+#      Horizon source at the manifest pin (codeload tarball by full sha,
+#      `cargo build --release --manifest-path launcher/Cargo.toml`),
+#      cached by pin+commit as a bare binary. No launcher asset is
+#      downloaded: a binary built on the campaign box needs GLIBC_2.44
+#      and cannot exec on ubuntu-24.04 (glibc 2.39) — measured.
 #   5. Add this branch .gitignore (ephemeral Mojang workspace; owner rule —
 #      downloaded Mojang content lives only in the runner workspace):
 #        .e2e/  .minecraft/  .launcher-bin/  .launcher-pinbuilt/
@@ -42,14 +44,11 @@ env:
   RUN_SELFTEST: "true" # RTV tools/e2e.sh honors SELFTEST=1 (inverted reset assertion must fail)
   LAUNCHER_VERSION: "0.2.109"
   LAUNCHER_TARBALL_SHA: def1febd8f1a30f108d81ae321b9b687d4971150489cc9b4ab8fff4317d8b145
-  # Test-only pin-built launcher fallback (release `test-pinbuilt-launcher`,
-  # asset `horizon-launcher` in this repo). ADAPT per pin: sha256 of the
-  # linux x86_64 pin-built binary built from the manifest pin's source.
-  # Known limit (measured 2026-12-15): a binary built on the campaign box
-  # needs GLIBC_2.44 and cannot execute on ubuntu-24.04 (glibc 2.39); the
-  # fallback then fails honestly at exec — see github-actions-pipeline.md.
-  PINBUILT_LAUNCHER_SHA: "60c569077abc0846d4e409d7709d66da2005174dc8eb2f26156fc51b6bb419a6"
-  PINBUILT_LAUNCHER_URL: "https://github.com/AdLf0208/repeatable_trial_vaults/releases/download/test-pinbuilt-launcher/horizon-launcher"
+  # Pin-built launcher fallback: built ON THE RUNNER from Horizon source
+  # at the manifest pin and cached by pin+commit (see the e2e job). The
+  # former downloaded-asset fallback was REMOVED (2026-12-15): a binary
+  # built on the campaign box needs GLIBC_2.44 and cannot exec on
+  # ubuntu-24.04 (glibc 2.39) — measured in run 49422656599.
 jobs:
   ladder:
     name: ladder (fmt/test/clippy)
@@ -154,7 +153,10 @@ jobs:
   e2e:
     name: e2e (install/prepare/native-build + tools/e2e.sh)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # 120 min: a runner-built pin launcher costs a full release build on a
+    # cache miss (local slot measure 28m49s; hosted 4 vCPU differs) before
+    # native-build + e2e. Cache hits skip the build entirely.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -168,7 +170,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends pkg-config libasound2-dev libudev-dev \
             mesa-vulkan-drivers libvulkan1 xvfb x11-utils libx11-6 libxcursor1 libxrandr2 libxi6 libxinerama1 \
-            libxkbcommon0 libxkbcommon-x11-0 libgl1 libegl1 libfontconfig1-dev libxkbcommon-dev libxcb1-dev > /dev/null
+            libxkbcommon0 libxkbcommon-x11-0 libgl1 libegl1 libfontconfig1-dev libxkbcommon-dev libxcb1-dev \
+            libwayland-dev libvulkan-dev > /dev/null
           echo "apt done"
       - name: A virtual screen with software Vulkan (lavapipe, Horizon parity-hosted pattern)
         run: |
@@ -302,26 +305,80 @@ jobs:
           for f in sdk.json surface.json; do curl -fsSL -o "$SDKC/$SDK_PIN/$f" "https://dl.playhorizon.dev/sdk-$SDK_PIN/$f"; done
           printf '%s\n' "$SDK_PIN" > "$SDKC/versions/$NIGHTLY_TAG"
           echo "seeded $SDKC/$SDK_PIN + versions/$NIGHTLY_TAG = $SDK_PIN"
-      - name: native-build (released launcher; pin-built fallback on SDK calls refusal)
+      - name: Cache runner-built pin launcher (bare binary, keyed by pin+commit)
+        id: pinlauncher-cache
+        uses: actions/cache@v4
+        with:
+          path: .launcher-pinbuilt
+          key: pinlauncher-${{ env.SDK_PIN }}-v1
+          restore-keys: |
+            pinlauncher-${{ env.SDK_PIN }}-
+      - name: native-build, released launcher (sets calls_refused on SDK calls refusal)
+        id: nativebuild
         shell: bash
         run: |
           set +e
           timeout 2400 "$LAUNCHER" native-build "$PWD" --instance e2e --trust-native-code --json > "$RUNNER_TEMP/native-build.log" 2>&1
           code=$?
           tail -n 30 "$RUNNER_TEMP/native-build.log"
-          if [ $code -ne 0 ] && grep -qE 'calls|unknown asset kind' "$RUNNER_TEMP/native-build.log"; then
-            echo "::warning::released launcher $LAUNCHER_VERSION refused the SDK calls asset (exit $code); falling back to the sha-pinned pin-built launcher (test-only prerelease asset test-pinbuilt-launcher)"
-            mkdir -p "$PWD/.launcher-pinbuilt"
-            curl -fsSL -m 600 -o "$PWD/.launcher-pinbuilt/horizon-launcher" "$PINBUILT_LAUNCHER_URL"
-            got=$(sha256sum "$PWD/.launcher-pinbuilt/horizon-launcher" | cut -d' ' -f1)
-            [ "$got" = "$PINBUILT_LAUNCHER_SHA" ] || { echo "::error::pin-built launcher sha256 $got != pinned $PINBUILT_LAUNCHER_SHA"; exit 1; }
-            chmod +x "$PWD/.launcher-pinbuilt/horizon-launcher"
-            timeout 2400 "$PWD/.launcher-pinbuilt/horizon-launcher" native-build "$PWD" --instance e2e --trust-native-code --json > "$RUNNER_TEMP/native-build-pinbuilt.log" 2>&1
-            code=$?
-            tail -n 30 "$RUNNER_TEMP/native-build-pinbuilt.log"
-            echo "EXIT:$code" | tee -a "$RUNNER_TEMP/native-build-pinbuilt.log"
-          fi
           echo "EXIT:$code" | tee -a "$RUNNER_TEMP/native-build.log"
+          if [ $code -ne 0 ] && grep -qE 'calls|unknown asset kind' "$RUNNER_TEMP/native-build.log"; then
+            echo "::warning::released launcher $LAUNCHER_VERSION refused the SDK calls asset (exit $code); will retry with the runner-built pin launcher"
+            echo "calls_refused=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          exit $code
+      - name: Rust 1.99.1 for the launcher build (only on calls refusal + cache miss)
+        if: steps.nativebuild.outputs.calls_refused == 'true' && steps.pinlauncher-cache.outputs.cache-hit != 'true'
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.99.1 --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustc --version && cargo --version
+      - name: Build the pin launcher on this runner (codeload by full pin sha; release manifest-path build)
+        if: steps.nativebuild.outputs.calls_refused == 'true' && steps.pinlauncher-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set +e
+          src="$RUNNER_TEMP/horizon-src"
+          mkdir -p "$src"
+          curl -fsSL -m 900 -o "$RUNNER_TEMP/horizon-$SDK_PIN.tar.gz" "https://codeload.github.com/horizon-rust/horizon/tar.gz/$SDK_PIN"
+          tar xzf "$RUNNER_TEMP/horizon-$SDK_PIN.tar.gz" -C "$src" --strip-components=1
+          test -f "$src/launcher/Cargo.toml" || { echo "::error::no launcher/Cargo.toml in the $SDK_PIN source tarball"; ls "$src" | head; exit 1; }
+          echo "source: horizon @ $SDK_PIN ($(du -sh "$src" | cut -f1))"
+          CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$RUNNER_TEMP/launcher-target" \
+            timeout 3600 "$HOME/.cargo/bin/cargo" build --release --locked \
+            --manifest-path "$src/launcher/Cargo.toml" > "$RUNNER_TEMP/launcher-build.log" 2>&1
+          code=$?
+          tail -n 15 "$RUNNER_TEMP/launcher-build.log"
+          echo "EXIT:$code" | tee -a "$RUNNER_TEMP/launcher-build.log"
+          [ $code -eq 0 ] || exit $code
+          mkdir -p "$PWD/.launcher-pinbuilt"
+          cp "$RUNNER_TEMP/launcher-target/release/horizon-launcher" "$PWD/.launcher-pinbuilt/horizon-launcher"
+          chmod +x "$PWD/.launcher-pinbuilt/horizon-launcher"
+          echo "runner-built pin launcher installed: $PWD/.launcher-pinbuilt/horizon-launcher ($(stat -c %s "$PWD/.launcher-pinbuilt/horizon-launcher") bytes)"
+          rm -rf "$RUNNER_TEMP/launcher-target" "$src" "$RUNNER_TEMP/horizon-$SDK_PIN.tar.gz"
+          df -h / | tail -n 1
+      - name: Smoke-exec the runner-built pin launcher (glibc proof on this runner)
+        if: steps.nativebuild.outputs.calls_refused == 'true'
+        shell: bash
+        run: |
+          bin="$PWD/.launcher-pinbuilt/horizon-launcher"
+          test -x "$bin" || { echo "::error::pin launcher binary missing at $bin (cache restore and build both failed to provide it)"; exit 1; }
+          chmod +x "$bin"
+          "$bin" --version
+          if ldd "$bin" 2>/dev/null | grep -q 'not found'; then echo "::error::pin launcher misses libraries:"; ldd "$bin" | grep 'not found'; exit 1; fi
+          echo "ldd clean; max GLIBC symbol: $(objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1) (runner: $(ldd --version | head -1))"
+          echo "sha256: $(sha256sum "$bin" | cut -d' ' -f1)  bytes: $(stat -c %s "$bin")"
+      - name: native-build retry with the runner-built pin launcher
+        if: steps.nativebuild.outputs.calls_refused == 'true'
+        shell: bash
+        run: |
+          set +e
+          timeout 2400 "$PWD/.launcher-pinbuilt/horizon-launcher" native-build "$PWD" --instance e2e --trust-native-code --json > "$RUNNER_TEMP/native-build-pinbuilt.log" 2>&1
+          code=$?
+          tail -n 30 "$RUNNER_TEMP/native-build-pinbuilt.log"
+          echo "EXIT:$code" | tee -a "$RUNNER_TEMP/native-build-pinbuilt.log"
           exit $code
       - name: Export built + control versions (export_version equivalents)
         run: |
@@ -390,6 +447,7 @@ jobs:
             ${{ runner.temp }}/e2e-selftest.log
             ${{ runner.temp }}/native-build.log
             ${{ runner.temp }}/native-build-pinbuilt.log
+            ${{ runner.temp }}/launcher-build.log
             ${{ runner.temp }}/prepare.log
           retention-days: 7
           if-no-files-found: ignore
