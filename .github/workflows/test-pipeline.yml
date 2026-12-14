@@ -294,16 +294,15 @@ jobs:
           tail -n 40 "$RUNNER_TEMP/e2e-transcript.log" 2>/dev/null || tail -n 40 "$RUNNER_TEMP/e2e-human.log"
           echo "EXIT:$code"
           exit $code
-      - name: Upload e2e logs + screenshots
+      - name: Upload e2e logs (text only; no Mojang-derived files ever)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-v2-${{ github.run_id }}
+          name: e2e-logs-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/e2e-transcript.log
             ${{ runner.temp }}/e2e-human.log
             ${{ runner.temp }}/native-build.log
             ${{ runner.temp }}/prepare.log
-            e2e-shots/*.png
           retention-days: 7
           if-no-files-found: ignore

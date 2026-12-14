@@ -1,0 +1,11 @@
+# Ephemeral CI workspace dirs. Downloaded Mojang content (jars, libraries,
+# prepared resources) and generated screenshots live only in the runner
+# workspace and must never be committed (owner copyright constraint,
+# 2026-12-15). Screenshots stay evidence-local in the campaign tree only.
+.e2e/
+.minecraft/
+.launcher-bin/
+e2e-shots/
+.sdk-cache/
+.horizon/
+target/
