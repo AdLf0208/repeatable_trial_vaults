@@ -3,9 +3,12 @@
 #   job 1 (ladder): fmt --check, cargo test, clippy -D warnings, with the
 #     pin SDK fetched from dl.playhorizon.dev (api-source slice only; the
 #     api/runtime/engine slices are needed for fits/game legs, not unit tests).
-#   job 2 (e2e):    closest feasible in-repo e2e attempt (tools/e2e.sh needs
-#     a launcher-built game + prepared 26.3 resources, which hosted runners
-#     do not have; the failure is captured honestly, never faked).
+#   job 2 (e2e v2): full hosted chain — apt + Xvfb/lavapipe (Horizon
+#     parity-hosted pattern), released launcher 0.2.109 install of the pin
+#     Nightly, resources prepared from a minimal public-download Minecraft
+#     folder (prepare --minecraft, no account), native-build via the
+#     dl.playhorizon.dev SDK channel, then tools/e2e.sh --offscreen legs.
+#     No continue-on-error: the job must truly pass.
 # Branch-only by design: this file must never reach main without owner review.
 name: test-pipeline
 "on":
@@ -97,42 +100,210 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
   e2e:
-    name: e2e attempt (tools/e2e.sh)
+    name: e2e (install/prepare/native-build + tools/e2e.sh)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    continue-on-error: true
+    timeout-minutes: 90
+    env:
+      LAUNCHER_VERSION: "0.2.109"
+      LAUNCHER_TARBALL_SHA: def1febd8f1a30f108d81ae321b9b687d4971150489cc9b4ab8fff4317d8b145
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Host diagnostics (what the in-repo e2e actually needs)
+      - name: Free disk (hosted images are 14 GB; install+prepare+toolchain need headroom)
         run: |
-          echo "host: $(uname -a)"
-          echo "glibc: $(ldd --version 2>&1 | head -n 1)"
-          echo "disk: $(df -h / | tail -n 1)"
-          echo "xvfb-run: $(command -v xvfb-run || echo MISSING)"
-          echo "jq: $(command -v jq || echo MISSING)"
-          echo "CTL=${CTL:-<unset>} GAME=${GAME:-<unset>} RES=${RES:-<unset>}"
-          echo "e2e.sh needs a launcher-built game binary + prepared 26.3 resources;"
-          echo "hosted runners have neither, so this leg is expected to fail at its"
-          echo "own prerequisite check. The exact failure is the evidence."
-          ls -la
-          test -d .horizon && echo ".horizon present (unexpected)" || echo ".horizon absent (no SDK/game fetched on this runner)"
-      - name: Attempt tools/e2e.sh (Xvfb if present; no packages installed)
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/lib/android || true
+          df -h / | tail -n 1
+      - name: Apt deps (Horizon parity-hosted pattern + dev headers)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends pkg-config libasound2-dev libudev-dev \
+            mesa-vulkan-drivers libvulkan1 xvfb x11-utils libx11-6 libxcursor1 libxrandr2 libxi6 libxinerama1 \
+            libxkbcommon0 libxkbcommon-x11-0 libgl1 libegl1 libfontconfig1-dev libxkbcommon-dev libxcb1-dev > /dev/null
+          echo "apt done"
+      - name: A virtual screen with software Vulkan (lavapipe, Horizon parity-hosted pattern)
+        run: |
+          ls /usr/share/vulkan/icd.d/ || true
+          Xvfb :90 -screen 0 1280x720x24 -nolisten tcp > /dev/null 2>&1 &
+          for _ in $(seq 100); do xdpyinfo -display :90 > /dev/null 2>&1 && break; sleep 0.1; done
+          xdpyinfo -display :90 > /dev/null 2>&1 || { echo "::error::Xvfb did not answer within 10 s"; exit 1; }
+          icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          [ -n "$icd" ] || { echo "::error::no lavapipe driver file"; exit 1; }
+          { echo "DISPLAY=:90"; echo "VK_DRIVER_FILES=$icd"; echo "VK_ICD_FILENAMES=$icd"; } >> "$GITHUB_ENV"
+          echo "lavapipe ICD: $icd"
+      - name: E2E root layout (workspace-local; launcher-game.sh equivalents) + pin facts
+        run: |
+          E2E_ROOT="$PWD/.e2e"
+          mkdir -p "$E2E_ROOT/root/data" "$E2E_ROOT/root/config" "$E2E_ROOT/root/home" "$E2E_ROOT/scratch"
+          {
+            echo "E2E_ROOT=$E2E_ROOT"
+            echo "E2E_DATA=$E2E_ROOT/root/data"
+            echo "HOME=$E2E_ROOT/root/home"
+            echo "XDG_DATA_HOME=$E2E_ROOT/root/data"
+            echo "XDG_CONFIG_HOME=$E2E_ROOT/root/config"
+            echo "HORIZON_SDK_BASE=https://dl.playhorizon.dev"
+          } >> "$GITHUB_ENV"
+          pin=$(python3 -c "import tomllib;print(tomllib.load(open('horizon-mod.toml','rb'))['native']['horizon'])")
+          echo "SDK_PIN=$pin" >> "$GITHUB_ENV"
+          echo "SDK_PIN7=${pin:0:7}" >> "$GITHUB_ENV"
+          echo "pin: $pin (short ${pin:0:7})"
+      - name: Fetch released launcher (sha256-verified; launcher-game.sh ensure equivalent)
+        run: |
+          base="https://github.com/horizon-rust/horizon/releases/download/launcher%40$LAUNCHER_VERSION"
+          mkdir -p "$PWD/.launcher-bin"
+          curl -fsSL -m 600 -o "$PWD/.launcher-bin/horizon-launcher-linux-x86_64.tar.gz" "$base/horizon-launcher-linux-x86_64.tar.gz"
+          got=$(sha256sum "$PWD/.launcher-bin/horizon-launcher-linux-x86_64.tar.gz" | cut -d' ' -f1)
+          [ "$got" = "$LAUNCHER_TARBALL_SHA" ] || { echo "::error::launcher tarball sha256 $got != recorded $LAUNCHER_TARBALL_SHA"; exit 1; }
+          tar xzf "$PWD/.launcher-bin/horizon-launcher-linux-x86_64.tar.gz" -C "$PWD/.launcher-bin"
+          chmod +x "$PWD/.launcher-bin/horizon-launcher"
+          echo "LAUNCHER=$PWD/.launcher-bin/horizon-launcher" >> "$GITHUB_ENV"
+          "$PWD/.launcher-bin/horizon-launcher" --version
+      - name: Cache kept SDK slices + launcher Rust (keyed by pin)
+        uses: actions/cache@v4
+        with:
+          path: |
+            .e2e/root/data/horizon-launcher/native
+            .e2e/root/data/horizon-launcher/rust
+          key: sdk-kept-${{ runner.os }}-${{ hashFiles('horizon-mod.toml') }}-v1
+          restore-keys: |
+            sdk-kept-${{ runner.os }}-
+      - name: Discover the Nightly tag for this pin (launcher versions; nightly_tag equivalent)
+        run: |
+          tag=$("$LAUNCHER" versions --json 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); rows=d if isinstance(d,list) else d.get('versions',[]); names=[r if isinstance(r,str) else r.get('tag','') for r in rows]; print(next((n for n in names if n.endswith('-$SDK_PIN7')), ''))")
+          [ -n "$tag" ] || { echo "::error::no nightly tag ends with -$SDK_PIN7"; "$LAUNCHER" versions --json 2>&1 | head -c 600; exit 1; }
+          echo "NIGHTLY_TAG=$tag" >> "$GITHUB_ENV"
+          echo "nightly tag: $tag"
+      - name: launcher install nightly for the pin
+        run: |
+          "$LAUNCHER" install "$NIGHTLY_TAG" --json
+          test -d "$E2E_DATA/horizon-launcher/versions/$NIGHTLY_TAG"
+      - name: Minimal Minecraft folder from Mojang public downloads (prepare --minecraft input)
+        shell: bash
+        run: |
+          python3 - <<'PYEOF'
+          import concurrent.futures, hashlib, json, os, urllib.request
+          lock = json.load(open(os.environ['E2E_DATA'] + '/horizon-launcher/versions/' + os.environ['NIGHTLY_TAG'] + '/research-lock.json'))['minecraft']
+          ver, msha = lock['version'], lock['manifest_sha1']
+          MC = os.path.join(os.environ['GITHUB_WORKSPACE'], '.minecraft')
+          vdir = os.path.join(MC, 'versions', ver)
+          os.makedirs(vdir, exist_ok=True)
+          def get(url):
+              req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+              return urllib.request.urlopen(req, timeout=300).read()
+          vj = get(f'https://piston-meta.mojang.com/v1/packages/{msha}/{ver}.json')
+          assert hashlib.sha1(vj).hexdigest() == msha, 'manifest sha1 mismatch'
+          open(os.path.join(vdir, f'{ver}.json'), 'wb').write(vj)
+          doc = json.loads(vj)
+          client = doc['downloads']['client']
+          jar = get(client['url'])
+          assert hashlib.sha1(jar).hexdigest() == client['sha1'] == lock['client_sha1'], 'client sha1 mismatch'
+          open(os.path.join(vdir, f'{ver}.jar'), 'wb').write(jar)
+          print(f'version json+client jar OK ({ver}, {len(jar)} bytes, sha1 verified)')
+          jobs = []
+          for l in doc.get('libraries', []):
+              a = (l.get('downloads') or {}).get('artifact')
+              if a and a.get('url') and a.get('path'):
+                  jobs.append((a['url'], os.path.join(MC, 'libraries', a['path']), a.get('sha1', '')))
+          print(f'library artifacts: {len(jobs)}')
+          def one(job):
+              url, path, sha1 = job
+              if os.path.exists(path) and os.path.getsize(path) > 0:
+                  return ('skip', path)
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              data = get(url)
+              if sha1 and hashlib.sha1(data).hexdigest() != sha1:
+                  return ('SHA-MISMATCH', path)
+              open(path, 'wb').write(data)
+              return ('ok', path)
+          bad = []
+          with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+              for st, path in ex.map(one, jobs):
+                  if st not in ('ok', 'skip'):
+                      bad.append((st, path))
+          print('bad artifacts:', bad)
+          assert not bad
+          print('minimal minecraft folder ready:', MC)
+          PYEOF
+      - name: launcher prepare (resources from the minimal folder; no account download)
         shell: bash
         run: |
           set +e
-          if command -v xvfb-run >/dev/null 2>&1; then XV="xvfb-run -a"; else XV=""; echo "xvfb-run not found; running without X"; fi
-          timeout 600 $XV bash tools/e2e.sh >"$RUNNER_TEMP/e2e.log" 2>&1
+          timeout 1800 "$LAUNCHER" prepare --version "$NIGHTLY_TAG" --minecraft "$PWD/.minecraft" --json > "$RUNNER_TEMP/prepare.log" 2>&1
           code=$?
-          echo "EXIT:$code" >> "$RUNNER_TEMP/e2e.log"
-          cat "$RUNNER_TEMP/e2e.log"
+          tail -n 20 "$RUNNER_TEMP/prepare.log"
+          echo "EXIT:$code" | tee -a "$RUNNER_TEMP/prepare.log"
           exit $code
-      - name: Upload e2e log
+      - name: Assert prepared marker
+        run: |
+          RES_DIR="$E2E_DATA/horizon-launcher/versions/$NIGHTLY_TAG/.local/horizon-client/26.3"
+          test -f "$RES_DIR/horizon-resources.json" && echo "prepared: $RES_DIR" || { echo "::error::no horizon-resources.json under $RES_DIR"; exit 1; }
+          echo "RES_DIR=$RES_DIR" >> "$GITHUB_ENV"
+      - name: Instance e2e on the pin Nightly (ensure_instance + pin_instance equivalents)
+        run: |
+          "$LAUNCHER" instance create e2e --json > /dev/null 2>&1 || true
+          "$LAUNCHER" instance version e2e "$NIGHTLY_TAG" --json
+      - name: Seed the launcher SDK index (seed_sdk equivalent; kept index + version record)
+        run: |
+          SDKC="$E2E_DATA/horizon-launcher/native/sdk"
+          mkdir -p "$SDKC/$SDK_PIN" "$SDKC/versions"
+          for f in sdk.json surface.json; do curl -fsSL -o "$SDKC/$SDK_PIN/$f" "https://dl.playhorizon.dev/sdk-$SDK_PIN/$f"; done
+          printf '%s\n' "$SDK_PIN" > "$SDKC/versions/$NIGHTLY_TAG"
+          echo "seeded $SDKC/$SDK_PIN + versions/$NIGHTLY_TAG = $SDK_PIN"
+      - name: native-build the mod (released launcher, instance e2e)
+        shell: bash
+        run: |
+          set +e
+          timeout 2400 "$LAUNCHER" native-build "$PWD" --instance e2e --trust-native-code --json > "$RUNNER_TEMP/native-build.log" 2>&1
+          code=$?
+          tail -n 30 "$RUNNER_TEMP/native-build.log"
+          echo "EXIT:$code" | tee -a "$RUNNER_TEMP/native-build.log"
+          exit $code
+      - name: Export built + control versions (export_version equivalents)
+        run: |
+          V="$E2E_DATA/horizon-launcher/versions"
+          built=$(ls -dt "$V"/native-"$SDK_PIN7"-* | head -n 1)
+          [ -n "$built" ] && [ -d "$built" ] || { echo "::error::no native-$SDK_PIN7-* version built"; ls "$V"; exit 1; }
+          python3 - "$built/native-mods.json" "$SDK_PIN" <<'PYEOF'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          assert d.get('horizon') == sys.argv[2], d.get('horizon')
+          assert any(m.get('id') == 'repeatable_trial_vaults' for m in d.get('mods', [])), d
+          assert not d.get('left_out'), d.get('left_out')
+          print('native-mods.json OK:', d.get('horizon', '')[:7], [m.get('id') for m in d.get('mods', [])])
+          PYEOF
+          exp() { rm -rf "$2"; mkdir -p "$2"; for f in "$1"/horizon-client "$1"/horizon-ctl "$1"/lib*.so "$1"/horizon-wasm-std.wasm "$1"/research-lock.json "$1"/PLAY.txt; do [ -e "$f" ] && cp -a "$f" "$2/"; done; [ -d "$1/horizon-native-mods" ] && cp -a "$1/horizon-native-mods" "$2/"; [ -f "$1/native-mods.json" ] && cp -a "$1/native-mods.json" "$2/"; }
+          exp "$built" "$E2E_ROOT/exports/repeatable_trial_vaults"
+          exp "$V/$NIGHTLY_TAG" "$E2E_ROOT/exports/control"
+          if ldd "$E2E_ROOT/exports/repeatable_trial_vaults/horizon-client" 2>/dev/null | grep -q 'not found'; then echo "::error::exported game misses libraries:"; ldd "$E2E_ROOT/exports/repeatable_trial_vaults/horizon-client" | grep 'not found'; exit 1; fi
+          echo "BUILT_TAG=$(basename "$built")" >> "$GITHUB_ENV"
+          echo "exported built $(basename "$built") + control $NIGHTLY_TAG; ldd clean"
+      - name: Run tools/e2e.sh (offscreen under Xvfb/lavapipe; script defaults)
+        shell: bash
+        run: |
+          set +e
+          mkdir -p "$E2E_ROOT/scratch" "$PWD/.e2e-shots"
+          env GAME="$E2E_ROOT/exports/repeatable_trial_vaults/horizon-client" \
+              CTL="$E2E_ROOT/exports/repeatable_trial_vaults/horizon-ctl" \
+              CONTROL_GAME="$E2E_ROOT/exports/control/horizon-client" \
+              RES="$RES_DIR" HORIZON_RES="$RES_DIR" \
+              E2E_TMP="$E2E_ROOT/scratch" \
+              SOCK="$E2E_ROOT/scratch/rtv-e2e.sock" GSOCK="$E2E_ROOT/scratch/rtv-e2e-guest.sock" \
+              SHOT_DIR="$PWD/.e2e-shots" LOG="$RUNNER_TEMP/e2e-transcript.log" \
+              timeout 2400 bash tools/e2e.sh > "$RUNNER_TEMP/e2e-human.log" 2>&1
+          code=$?
+          tail -n 40 "$RUNNER_TEMP/e2e-transcript.log" 2>/dev/null || tail -n 40 "$RUNNER_TEMP/e2e-human.log"
+          echo "EXIT:$code"
+          exit $code
+      - name: Upload e2e logs + screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-log-${{ github.run_id }}
-          path: ${{ runner.temp }}/e2e.log
+          name: e2e-v2-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/e2e-transcript.log
+            ${{ runner.temp }}/e2e-human.log
+            ${{ runner.temp }}/native-build.log
+            ${{ runner.temp }}/prepare.log
+            .e2e-shots/*.png
           retention-days: 7
           if-no-files-found: ignore
