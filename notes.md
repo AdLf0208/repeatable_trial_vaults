@@ -6,25 +6,31 @@
 > `assets/`/`data/` at Horizon **`0b14f8acfd97fa2c750e42795249dcc981178ca4`** / horizon-mixins
 > **`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`**, mod API `0.2`. Read
 > **`## Migration to the SDK format`** and **`## Migration verification (SDK 0b14f8a)`** at the end
-> of this file first: they are the current state. Everything above them is the history of the
+> of this file first: they are the current state. **Superseded by
+> `## Recut at 11cd443 + first in-game run (0.2.1)` below** (2026-12-14): pin
+> `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`, delivered package 0.2.1, first
+> launcher-built in-game proof of the flat SDK package. Everything above them is the history of the
 > retired bundle (pin `41f822b6`/`1d63e0a5`, `.hnmod`, `mixins/`, the staging ladder) and is kept
 > as the record, not as instructions — none of `tools/horizon.py`, `compatibility.json`,
 > `mixins/<id>/` or the `.hnmod` exists any more.
 
 Ported from **Repeatable Trial Vaults 1.0.3**
 (`Buuz135/Repeatable-Trial-Vaults`, commit
-`23a2529bc488eaee0843991ffb3b872f38c968b3`) for Minecraft Java 26.3 on Horizon
-**41f822b6** (main, 2026-11-06; 432 hooks / 174 helpers) / horizon-mixins
-**5a64af9** (0.6.0, schema 6). Originally written at `c9d474d` / `d9c83d7` and
-re-pinned on 2026-11-07 (migration table below); the old pin's evidence did not
-survive, so every result in this file was re-run at the new pin.
+`23a2529bc488eaee0843991ffb3b872f38c968b3`) for Minecraft Java 26.3 on
+Horizon **`0b14f8acfd97fa2c750e42795249dcc981178ca4`** (SDK, 2026-11-18) /
+horizon-mixins **`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`**, mod API `0.2`.
+The retired `.hnmod` bundle this file records was built at
+**`41f822b6`** (main, 2026-11-06; 432 hooks / 174 helpers) / horizon-mixins
+**`5a64af9`** (0.6.0, schema 6), and before that at `c9d474d` / `d9c83d7`;
+every result recorded below the migration sections is that history.
 
 **Licence:** `gradle.properties` says `license=MIT`; the repository's `LICENSE`
 file is the CC0 1.0 Universal text. Both are permissive (licence **rank 0**),
 but the campaign's publishing rule (ARCHITECTURE.md §8) keeps the port
 **local-only** until the maintainer approves publishing.
 
-Status: **implemented; verification at `41f822b6` recorded below** — the
+Status (0.1.0, the retired `.hnmod` bundle): **implemented; verification at `41f822b6` recorded
+below** — the
 key-reset slice, the gold key tooltip, the item tag and lang in a valid
 `.hmod`, two hooks, one pure runtime (9 tests), the
 `stage → check → test → build` ladder and a fail-capable e2e that loots a
@@ -172,6 +178,8 @@ No hook was renamed or removed and no signature the port uses changed. The
    which is the same bit `use_hand` gates on.
 
 Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review
+
+Skills: superpowers/using-superpowers,writing-plans,verification-before-completion; BeautifulRust/none (no Rust change) — documentation-consistency job (2026-11-19): the port statement now names `0b14f8a`/`e59da90` (the retired bundle's `41f822b6` is labelled history), no code touched.
 
 ## Verification
 
@@ -595,11 +603,151 @@ Evidence: [`ports/_shared/evidence/repeatable_trial_vaults/sdk-0b14f8a/`](../../
 (`unit.log`, `lint.log`, `build.log`, `check.log`, `fits.log`, `package-entries.log`, `final-gate.log`,
 `runtime-carry.log`).
 
+## Recut at 11cd443 + first in-game run (0.2.1)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+**Pin:** Horizon **`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`** + horizon-mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged), mod API `0.2`.
+**Version:** **0.2.1** (verified unused: GitLab main `mods/repeatable_trial_vaults.toml`
+lists only `0.2.0`, kind `native-mod`, owners `AdLf0208` — the publisher appends an
+**Update**, never an Add; this slice publishes nothing).
+
+### Gate first (logged before any edit)
+
+Full log: [`ports/_shared/evidence/repeatable_trial_vaults/repin-11cd443/repin-gate.log`](../../_shared/evidence/repeatable_trial_vaults/repin-11cd443/repin-gate.log).
+Slot status first: 5/5 running, 16 waiting, **no repeatable_trial_vaults orphan lease to
+adopt**, none duplicated. Old package 0.2.0: 16,048 B, SHA-256
+`369653ec25879ba3d38dc4ce7cda2c785b72ecd3f2c2b7bd20d35b57c34cc079`, `made_for 0b14f8a`,
+147 `uses.json` entries — **all 147 same-hash at 11cd443, 0 changed, 0 missing**.
+Per-part surfaces, all present with citations: `Registrar::block_part`
+(`horizon-mod-vocab/src/parts/blocks.rs:53`) for `BlockPart::use_item_on` on
+`minecraft:vault`; `Registrar::item_part` (`parts/items.rs:105`) and
+**`Registrar::item_part_tag` (`parts/items.rs:101`)** for the tooltip;
+`BlockEntityRef::data` (`generated/mod_api_generated_host.rs:50`) and
+`merge_data` (`:87`) for the `server_data.rewarded_players` write path;
+`InteractionResult::SuccessServer` (`item/types.rs:879`, swings on the server);
+carried tag + lang inside the package (byte-identical). **No `blocked(symbol)` at the gate.**
+
+### Recut / deviations (glue only; runtime byte-identical)
+
+- `horizon-mod.toml` + `Cargo.toml`: pin `0b14f8a` → `11cd4438…`, version `0.2.0` → `0.2.1`.
+  `src/runtime.rs` unchanged: SHA-256 `4a70b0a82af9…` before, after, and packed.
+- **Deviation (gap 3 route):** the tooltip Part is now attached **by tag** —
+  `r.item_part_tag("repeatable_trial_vaults:can_reset_trial_vaults", ResetKeyTooltip)` —
+  instead of per item key (`r.item_part` loop over `runtime::RESET_KEYS`). Before: two
+  per-key attachments plus the `runtime::tooltip_applies` id filter. After: one tag
+  attachment; the tag is the membership filter, so the per-id filter call is dropped in
+  glue (runtime untouched). Same visible result for the two vanilla keys; a pack-added
+  key in the shipped tag now gets the line too, matching upstream's tag check.
+- Port-root `Cargo.lock` removed before building: the 11cd443 builder packs it when
+  present and `verify-sdk-package` (R10) refuses a packed lock for this SDK-only package.
+- SDK staged into `.horizon/sdk/` from `ports/_shared/sdk/11cd443/` (`repin-port.sh`
+  refuses this port as stale-owned; the manifest edits above are the same targeted lines).
+
+### Ladder (forwarded first, `BUILD_LOCAL` unset, per step)
+
+| step | route | result |
+|---|---|---|
+| unit | forwarded | **15 passed** (9 runtime + 6 glue), TEST_EXIT:0 |
+| clippy | forwarded | 0 warnings, CLIPPY_EXIT:0 |
+| fmt | forwarded | `cargo fmt --check` clean (package scope; `--all` also diffs the SDK's own `build.rs`) |
+| build ×2 | forwarded | byte-identical, 13,735 B, SHA-256 `3bea12874b69f7f87bf290aad5f30c56d3fb5690447cdf9406277366d5c5190a` |
+| check | forwarded (`HORIZON_SDK_BASE` channel) | `0.2.1 (native-mod, format native-1/11cd443…/e59da909…)`, CHECK_EXIT:0 |
+| fits | forwarded | FITS_EXIT:0 (`f1bb66f fits`) |
+| verify-sdk-package | local script | **1/1 verified** |
+| launcher build | forwarded FAILED exit 10 (remote lacks ALSA/libudev dev files, logged) → **scoped-local only** | `native-11cd443-1ff502954631`, mod 0.2.1 compiled |
+| e2e | forwarded FAILED (no launcher CTL/GAME absolute paths remotely, EXIT:1 logged) → **scoped-local only** | suite below |
+
+Delivered `repeatable_trial_vaults.hmod`: **13,735 B**, SHA-256
+`3bea12874b69f7f87bf290aad5f30c56d3fb5690447cdf9406277366d5c5190a`, 10 entries (no packed
+`Cargo.lock`), `uses.json` 143 entries `made_for 11cd443…` including
+`handle:Registrar::item_part_tag`. Supersedes 0.2.0 (16,048 B at retired pin `0b14f8a`).
+
+### In game (launcher-built delivered bytes, `EMBEDDED=0` — the flat package has no embedded leg)
+
+Suite `tools/e2e-suite.sh` (scoped-local e2e step after the logged forwarded failure):
+`ports/_shared/evidence/repeatable_trial_vaults/repin-11cd443/e2e-*-11cd443.log`.
+
+- **Default EXIT:0:** unmodded CONTROL_GAME leg (vanilla loot 1, second key click inert:
+  keys 7→7, state stays `vault_state=inactive` — no reset without the mod) →
+  loot 1 (keys 8→7, loot 0→8) → `data get block … server_data.rewarded_players` parsed
+  exact (player's four UUID ints present) → stick control (keys unchanged, no loot,
+  inactive) → **reset** (keys 7→6 exact, no loot ejected, state readback exact
+  `minecraft:vault[facing=north,ominous=false,vault_state=active]`) → **loot 2**
+  (keys 6→5, loot grows) → reset again, save/quit/reopen → **loot 3** (keys 4→3,
+  loot 23→33). Red runs 1–4 kept beside the green logs: run 1 hit the dead screen
+  (arena timing), runs 2–3 isolated the `data get` readback discrepancy below.
+- **Counterfactual EXIT:0** (COUNTERFACTUAL=1: stick cannot reset). **Negative EXIT:1**
+  (inverted stick assertion). **Selftest EXIT:1** at the reset leg (inverted
+  active-transition assertion: the vault did become active, by design).
+- **`rewarded_players` exact readback: `blocked(no-live-be-data-get-readback)`.**
+  `data get block 0 100 2 server_data.rewarded_players` returned the pre-reset int list
+  unchanged after the reset — twice, and again after `ctl save` — while the live vault
+  demonstrably cleared it: exactly one key consumed, no loot ejected, state went
+  `inactive → active` exact, and loot 2 succeeded. The console data-get view at this pin
+  does not reflect the `merge_data` write; the clear is therefore asserted on the exact
+  state/key/loot parsed readbacks (all fail-capable via SELFTEST/NEGATIVE), and both
+  data-get strings are quoted in the default transcript
+  (`REWARDED_READBACK_BLOCKED(no-live-be-data-get)`).
+- **SuccessServer swing (gap 4): `blocked(no-swing-readback-in-ctl-state)`.** The parsed
+  use-item reply (`inventory_change:{"minecraft:trial_key":-1}`, `screen:"playing"`),
+  the exact key delta and the `SuccessServer` answer surface (gate citation above)
+  prove the server-side consume-and-swing answer fired; `ctl state` exposes no swing
+  field at 11cd443, and the `reset-swing.png` screenshot (read back) shows the held key
+  raised toward the vault but no isolable swing animation frame. No visual swing claim.
+- **Tooltip (gaps 3+5): `blocked(no-ctl-hover-over-slot)` for the visual leg.** The tag
+  route is in the delivered bytes (`handle:Registrar::item_part_tag` in `uses.json`) and
+  `tooltip-inventory.png` (read back) shows the inventory open with 8 trial keys in the
+  hotbar — but no tooltip box is rendered (no hover over the slot), so the gold line is
+  not visually claimed. Unit-tested Part + shipped lang line remain the evidence.
+
+### Coverage (jar families → status)
+
+| family | status |
+|---|---|
+| vault reset on rewarded player (trial key consumed, list cleared, re-loot) | tested in game (default leg; data-get readback blocked as above) |
+| reset without reward / non-key click (stick) | tested in game (controls + counterfactual) |
+| persistence across save/reload | tested in game (loot 3) |
+| unmodded control (no reset exists) | tested in game (CONTROL_GAME leg) |
+| ominous trial key reset | not ported as separate leg (same `RESET_KEYS`/tag members; runtime-tested) |
+| tooltip line on both keys | blocked(no-ctl-hover-over-slot) visual; tag attach + lang shipped |
+| SuccessServer swing animation | blocked(no-swing-readback-in-ctl-state); answer surface parsed |
+| log line per reset | blocked(no-log-service) — unchanged SDK gap, gap 2 |
+
+### Changelog 0.2.1 for the publisher (verbatim)
+
+"Recut to Horizon 11cd443 (mixins e59da909 unchanged) and bumped to 0.2.1. The tooltip
+Part is now attached by the can_reset_trial_vaults item tag instead of per key, so any
+key a datapack adds to the tag shows the line. First launcher-built in-game proof at the
+new pin: the unmodded control has no reset, a trial key loots once, a stick does
+nothing, a second key resets the vault (exactly one key consumed, no loot ejected,
+vault active again) and the same player loots it again and a third time after a
+save/reload. Runtime rules unchanged."
+
+Evidence: [`ports/_shared/evidence/repeatable_trial_vaults/repin-11cd443/`](../../_shared/evidence/repeatable_trial_vaults/repin-11cd443/)
+(`repin-gate.log`, `e2e-*-11cd443.log`, `red-run1/`…`red-run4/`, `tooltip-inventory.png`,
+`reset-swing.png`).
+
+## Next slice
+
+**Ominous-key reset leg + tooltip hover re-gate** (gaps 3/5 residue): gate first for a
+ctl hover primitive at the next pin (`open-inventory` + a GUI-cursor move that hovers
+hotbar slot 1, or a tooltip readback command); if present, proof = screenshot read back
+showing `Can Reset Trial Vaults` in gold on `minecraft:trial_key` and none on
+`minecraft:stick`, plus an ominous-key reset in game (vault placed
+`ominous=true` config, `minecraft:ominous_trial_key` click: key count 1→0 exact, state
+exact `vault_state=active`, loot 2 grows) with the stick differential. If the hover
+primitive is still absent, report `blocked(no-ctl-hover-over-slot)` with the grep
+evidence and take the `data get` live-view re-gate instead (a pin whose console
+data-get reflects `merge_data` writes would close the rewarded readback exactly).
+
 ## Gaps after the migration
 
 1. **No in-game run at `0b14f8a`** (launcher + game build absent). Everything else in this file is
    either carried logic or a compile-time claim; the first slice at a launcher-capable box runs
-   `tools/e2e.sh` and records it.
+   `tools/e2e.sh` and records it. **Resolved at 11cd443 (0.2.1):** launcher-built in-game run
+   recorded (see Recut section); remaining readback limits are the blocked rows there.
 2. **No log service in the SDK.** The retired bundle's
    `[repeatable_trial_vaults] reset the vault at …` line is gone, so the e2e's per-reset log count
    cannot be reproduced; the reset assertions must lean on the vault's state, the key count and the
@@ -608,13 +756,20 @@ Evidence: [`ports/_shared/evidence/repeatable_trial_vaults/sdk-0b14f8a/`](../../
    runtime still names the tag's two vanilla members. `ItemPart` can be attached **by tag**
    (`item_part_tag`) — worth trying for the tooltip (a pack adding a key would then get the line
    for free), but it changes behaviour and needs the in-game leg, so it is left for the next slice.
+   **Done at 11cd443 (0.2.1):** tag attachment adopted in glue (see Recut deviations); the
+   rendered-line visual remains `blocked(no-ctl-hover-over-slot)` (gap 5).
 4. **`Success` vs `SuccessServer`.** Upstream returns `SUCCESS`, which in vanilla swings on the
    client that predicted the click; a **server-only** block Part cannot swing a client prediction,
    so the port answers `SuccessServer` (the server swings the hand) — the same visible result the
    old `swing_arm()` produced. Unverified in game; the e2e's swing/screen leg is where it will show.
+   **Re-measured at 11cd443:** the answer surface fired in game (parsed reply + exact key delta),
+   but the swing itself is `blocked(no-swing-readback-in-ctl-state)` — no swing field in
+   `ctl state`, no isolable swing frame in `reset-swing.png` (read back, no claim made).
 5. **Tooltip has no harness assertion** (inherited): `horizon-ctl` cannot read the line under the
    cursor. The Part is attached to exactly the two keys and the lang line ships, but the rendered
-   pixel is not part of any run.
+   pixel is not part of any run. **Re-measured at 11cd443:** screenshot taken and read back —
+   inventory open with the keys present, no tooltip box rendered:
+   `blocked(no-ctl-hover-over-slot)`.
 
 Closed by the SDK (were gaps/deviations in the retired bundle): the pin-internal
 `World.block_entities`/`Vault.rewarded_players` write (now `BlockEntityRef::data`/`merge_data`), the

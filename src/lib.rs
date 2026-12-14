@@ -26,6 +26,10 @@ const CONFIG: &str = "config";
 const KEY_ITEM: &str = "key_item";
 const COUNT: &str = "count";
 
+/// Upstream's reset-key item tag, shipped in `data/`: the tooltip Part is
+/// attached by tag (gap 3), so a pack-added key gets the line for free.
+const RESET_TAG: &str = "repeatable_trial_vaults:can_reset_trial_vaults";
+
 #[derive(Default)]
 struct Mod;
 
@@ -35,10 +39,7 @@ impl Hooks for Mod {
     fn register(&self, r: &mut dyn Registrar, _context: &RegistrationContext) {
         let vault = r.block_key("minecraft:vault");
         r.block_part(vault, ResetVault);
-        for item in runtime::RESET_KEYS {
-            let key = r.item_key(item);
-            r.item_part(key, ResetKeyTooltip);
-        }
+        r.item_part_tag(RESET_TAG, ResetKeyTooltip);
     }
 }
 
@@ -94,10 +95,9 @@ struct ResetKeyTooltip;
 
 #[mod_api::horizon_part]
 impl ItemPart for ResetKeyTooltip {
-    fn tooltip(&self, host: &dyn ClientHost, event: &mut TooltipEvent<'_>) {
-        if !runtime::tooltip_applies(&event.stack.item().id(host)) {
-            return;
-        }
+    fn tooltip(&self, _host: &dyn ClientHost, event: &mut TooltipEvent<'_>) {
+        // Attached by tag, so this runs only for tag members; the tag is the
+        // filter `runtime::tooltip_applies` used to apply per item key.
         event
             .lines
             .push((Text::translate(runtime::TOOLTIP_KEY, Vec::new()), GOLD));
