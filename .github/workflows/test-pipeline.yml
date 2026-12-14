@@ -71,16 +71,7 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:$PATH"
           rustc --version && cargo --version && cargo clippy --version && cargo fmt --version
-      - name: Cache cargo registry + target (keyed on Cargo.lock if present, else Cargo.toml)
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
-          restore-keys: |
-            cargo-${{ runner.os }}-
-      - name: Pin facts (SDK pin from horizon-mod.toml [native].horizon, never hardcoded; SHA256SUMS hash for the SDK cache key)
+      - name: Pin facts (SDK pin from horizon-mod.toml [native].horizon, never hardcoded; SHA256SUMS hash for cache keys)
         run: |
           pin=$(python3 -c "import tomllib;print(tomllib.load(open('horizon-mod.toml','rb'))['native']['horizon'])")
           sums=$(curl -fsSL "https://dl.playhorizon.dev/sdk-$pin/SHA256SUMS" | sha256sum | cut -d' ' -f1)
@@ -89,6 +80,20 @@ jobs:
             echo "SDK_SUMS_SHA=$sums"
           } >> "$GITHUB_ENV"
           echo "pin: $pin  SHA256SUMS sha256: $sums"
+      # Cache key MUST include pin+SHA256SUMS: target/ holds path-dep build
+      # outputs (horizon-mod-vocab generated exports) for the SDK extracted
+      # at .horizon/sdk/api — a pin-blind key restores the previous pin's
+      # OUT_DIR files and cargo test fails inside the SDK (measured run
+      # 49421949798: 47 errors in horizon-mod-vocab from a stale target/).
+      - name: Cache cargo registry + target (keyed by pin + SHA256SUMS + Cargo.lock/Cargo.toml)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ runner.os }}-${{ env.SDK_PIN }}-${{ env.SDK_SUMS_SHA }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}-v2
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ env.SDK_PIN }}-${{ env.SDK_SUMS_SHA }}-
       - name: Cache the pin SDK (keyed by pin + SHA256SUMS hash)
         id: sdkcache
         uses: actions/cache@v4
