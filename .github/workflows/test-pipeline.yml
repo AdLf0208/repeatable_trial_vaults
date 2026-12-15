@@ -171,7 +171,7 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends pkg-config libasound2-dev libudev-dev \
             mesa-vulkan-drivers libvulkan1 xvfb x11-utils libx11-6 libxcursor1 libxrandr2 libxi6 libxinerama1 \
             libxkbcommon0 libxkbcommon-x11-0 libgl1 libegl1 libfontconfig1-dev libxkbcommon-dev libxcb1-dev \
-            libwayland-dev libvulkan-dev > /dev/null
+            libwayland-dev libvulkan-dev libxkbcommon-x11-dev > /dev/null
           echo "apt done"
       - name: A virtual screen with software Vulkan (lavapipe, Horizon parity-hosted pattern)
         run: |
