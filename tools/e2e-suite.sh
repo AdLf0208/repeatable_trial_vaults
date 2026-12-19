@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Three e2e legs for repeatable_trial_vaults at pin 11cd443, one slot lease:
+# Three e2e legs for repeatable_trial_vaults at pin 7ec3f5b, one slot lease:
 #   default         must exit 0 (control game, loot, stick control, reset
 #                   with exact rewarded_players readback, loot 2, reload loot 3,
 #                   tooltip screenshot with vision readback after the run)
 #   counterfactual  must exit 0 (a stick cannot reset the rewarded vault)
 #   negative        must exit non-zero (counterfactual assertion inverted)
-#   selftest        must exit non-zero (rewarded-clear assertion inverted)
+#   selftest        must exit non-zero (keyless/sneak assertions inverted)
 # Env CTL/GAME/CONTROL_GAME come from launcher-game.sh (absolute paths).
 set -uo pipefail
 PORT=$(cd "$(dirname "$0")/.." && pwd)

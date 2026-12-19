@@ -5,22 +5,11 @@
 // `VaultServerData.rewardedPlayers` when a stack in
 // `#repeatable_trial_vaults:can_reset_trial_vaults` is used on a vault that
 // already rewarded them, consuming the vault config's key count. These
-// functions hold that decision, the list edit and the tooltip rule;
-// `support.rs` reads the vault block entity and applies them.
-
-/// The items upstream's `can_reset_trial_vaults` tag names. The pin's tag
-/// reads need a server execution role, which a single-player client does not
-/// have, so the port names the two vanilla members directly (see
-/// `../notes.md`).
-pub const RESET_KEYS: [&str; 2] = ["minecraft:trial_key", "minecraft:ominous_trial_key"];
+// functions hold that decision and the list edit; `lib.rs` reads the shipped
+// item tag and the vault block entity and applies them.
 
 /// The lang key of upstream's tooltip line.
 pub const TOOLTIP_KEY: &str = "tooltip.rtv.can_reset_vaults";
-
-/// Whether `item` may reset a vault.
-pub fn is_reset_key(item: &str) -> bool {
-    RESET_KEYS.contains(&item)
-}
 
 /// What a reset click consumes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,17 +17,20 @@ pub struct Reset {
     pub consume: u32,
 }
 
-/// `MixinVaultBlock.useItemOn`: the stack must be a reset key, the vault must
-/// have rewarded this player, and the stack must hold something. The consumed
-/// count is the vault config's key count (`ItemStack.consume` clamps at the
-/// stack size; a config without a key consumes none).
+/// `MixinVaultBlock.useItemOn`: the held stack must be in the shipped reset
+/// tag (`stack.is(Constants.CAN_RESET_TRIAL_VAULTS)`), the vault must have
+/// rewarded this player, and the stack must hold something. `in_reset_tag` is
+/// the host's answer for the held item (`None` when the tag service cannot
+/// answer, which never resets). The consumed count is the vault config's key
+/// count (`ItemStack.consume` clamps at the stack size; a config without a key
+/// consumes none).
 pub fn reset_plan(
-    held_item: &str,
+    in_reset_tag: Option<bool>,
     held_count: u32,
     rewarded: bool,
     config_key_count: u32,
 ) -> Option<Reset> {
-    (held_count > 0 && rewarded && is_reset_key(held_item)).then(|| Reset {
+    (in_reset_tag == Some(true) && held_count > 0 && rewarded).then(|| Reset {
         consume: config_key_count.min(held_count),
     })
 }
@@ -53,11 +45,6 @@ pub fn without_rewarded(rewarded: &[[i32; 4]], player: [i32; 4]) -> Vec<[i32; 4]
         .collect()
 }
 
-/// Whether the tooltip line goes on `item` (`ClientClass.onTooltip`).
-pub fn tooltip_applies(item: &str) -> bool {
-    is_reset_key(item)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -66,45 +53,39 @@ mod tests {
     const OTHER: [i32; 4] = [0, 0, 0, 2];
 
     #[test]
-    fn only_the_two_trial_keys_reset_a_vault() {
-        assert!(is_reset_key("minecraft:trial_key"));
-        assert!(is_reset_key("minecraft:ominous_trial_key"));
-        assert!(!is_reset_key("minecraft:stick"));
-        assert!(!is_reset_key("minecraft:air"));
-        assert!(!is_reset_key("repeatable_trial_vaults:trial_key"));
+    fn a_tag_member_resets_even_when_it_is_not_a_vanilla_key() {
+        // The key test is the shipped tag, not a vanilla item list: any member
+        // a data pack adds resets (upstream checks tag membership).
+        assert_eq!(
+            reset_plan(Some(true), 1, true, 1),
+            Some(Reset { consume: 1 })
+        );
     }
 
     #[test]
-    fn a_rewarded_player_with_a_trial_key_resets_and_consumes_one() {
-        assert_eq!(
-            reset_plan("minecraft:trial_key", 1, true, 1),
-            Some(Reset { consume: 1 })
-        );
-        assert_eq!(
-            reset_plan("minecraft:ominous_trial_key", 5, true, 1),
-            Some(Reset { consume: 1 })
-        );
+    fn a_non_member_does_not_reset() {
+        assert_eq!(reset_plan(Some(false), 64, true, 1), None);
+    }
+
+    #[test]
+    fn an_unavailable_tag_read_does_not_reset() {
+        assert_eq!(reset_plan(None, 1, true, 1), None);
     }
 
     #[test]
     fn an_unrewarded_player_does_not_reset() {
-        assert_eq!(reset_plan("minecraft:trial_key", 1, false, 1), None);
-    }
-
-    #[test]
-    fn a_non_key_does_not_reset_even_when_rewarded() {
-        assert_eq!(reset_plan("minecraft:stick", 64, true, 1), None);
+        assert_eq!(reset_plan(Some(true), 1, false, 1), None);
     }
 
     #[test]
     fn an_empty_stack_does_not_reset() {
-        assert_eq!(reset_plan("minecraft:trial_key", 0, true, 1), None);
+        assert_eq!(reset_plan(Some(true), 0, true, 1), None);
     }
 
     #[test]
     fn a_config_without_a_key_consumes_nothing() {
         assert_eq!(
-            reset_plan("minecraft:trial_key", 1, true, 0),
+            reset_plan(Some(true), 1, true, 0),
             Some(Reset { consume: 0 })
         );
     }
@@ -112,7 +93,7 @@ mod tests {
     #[test]
     fn the_consume_count_never_exceeds_the_held_stack() {
         assert_eq!(
-            reset_plan("minecraft:trial_key", 2, true, 5),
+            reset_plan(Some(true), 2, true, 5),
             Some(Reset { consume: 2 })
         );
     }
@@ -135,10 +116,7 @@ mod tests {
     }
 
     #[test]
-    fn the_tooltip_covers_the_two_trial_keys_only() {
-        assert!(tooltip_applies("minecraft:trial_key"));
-        assert!(tooltip_applies("minecraft:ominous_trial_key"));
-        assert!(!tooltip_applies("minecraft:stick"));
+    fn the_tooltip_key_is_upstream_s() {
         assert_eq!(TOOLTIP_KEY, "tooltip.rtv.can_reset_vaults");
     }
 }

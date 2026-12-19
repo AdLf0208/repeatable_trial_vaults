@@ -3,14 +3,14 @@
 //! Upstream's `MixinVaultBlock.useItemOn` is here a [`BlockPart`] on `minecraft:vault`: a trial
 //! key on a vault that already rewarded the acting player clears that player from
 //! `server_data.rewarded_players` and consumes the vault config's key count, so the same player
-//! can loot the vault again. Upstream's `onTooltip` is an [`ItemPart`] attached to the reset keys.
+//! can loot the vault again. Upstream's `onTooltip` is an [`ItemPart`] attached
+//! to the members of the same reset tag.
 //!
-//! The rules themselves live in [`runtime`], byte-identical to the retired bundle's `runtime.rs`
-//! and tested by `cargo test` without the game.
+//! The rules themselves live in [`runtime`], tested by `cargo test` without the game.
 use mod_api::{
-    self, BlockPart, ClientHost, Compound, Hand, Hooks, InteractionResult, ItemPart, ItemStack,
-    PlayerRef, Registrar, RegistrationContext, ServerHost, StatType, Tag, Text, TooltipEvent,
-    UseItemOnEvent,
+    self, BlockPart, ClientHost, Compound, Hand, Hooks, Identifier, InteractionResult, ItemPart,
+    ItemStack, PlayerRef, Registrar, RegistrationContext, ServerHost, StatType, Tag, Text,
+    TooltipEvent, UseItemOnEvent,
 };
 
 pub mod runtime;
@@ -26,8 +26,9 @@ const CONFIG: &str = "config";
 const KEY_ITEM: &str = "key_item";
 const COUNT: &str = "count";
 
-/// Upstream's reset-key item tag, shipped in `data/`: the tooltip Part is
-/// attached by tag (gap 3), so a pack-added key gets the line for free.
+/// Upstream's reset-key item tag, shipped in `data/`: it is both the key test
+/// of the reset (`stack.is(Constants.CAN_RESET_TRIAL_VAULTS)`) and the filter
+/// the tooltip Part is attached by, so a pack-added key gets the line too.
 const RESET_TAG: &str = "repeatable_trial_vaults:can_reset_trial_vaults";
 
 #[derive(Default)]
@@ -35,7 +36,7 @@ struct Mod;
 
 #[mod_api::horizon_mod]
 impl Hooks for Mod {
-    /// Attach the reset to the vanilla vault and the tooltip line to the two trial keys.
+    /// Attach the reset to the vanilla vault and the tooltip line to the reset tag's members.
     fn register(&self, r: &mut dyn Registrar, _context: &RegistrationContext) {
         let vault = r.block_key("minecraft:vault");
         r.block_part(vault, ResetVault);
@@ -55,15 +56,21 @@ impl BlockPart for ResetVault {
     ) -> Option<InteractionResult> {
         let click = event.click;
         let stack = click.stack?;
-        let item = stack.item().id(host);
+        let item = stack.item();
         let player = host.player(click.player)?;
         let level = host.level(click.dimension.key().id())?;
         let vault = host.block_entity(level, click.pos)?;
         let saved = Tag::Compound(vault.data(host)?);
         let acting = uuid_to_ints(click.player);
         let rewarded = rewarded_players(&saved);
+        // `stack.is(Constants.CAN_RESET_TRIAL_VAULTS)`: the shipped item tag is
+        // the key test, so a data pack adding an item makes it a reset key.
+        let tag_key = Identifier::parse(RESET_TAG)
+            .ok()
+            .and_then(|tag| host.tags().key(&tag));
+        let in_reset_tag = tag_key.and_then(|tag| host.tags().is_in_tag(item, tag));
         let plan = runtime::reset_plan(
-            &item,
+            in_reset_tag,
             stack.count(),
             rewarded.contains(&acting),
             key_item_count(&saved),
@@ -83,7 +90,8 @@ impl BlockPart for ResetVault {
 
         consume_held(host, player, click.hand, stack, plan.consume);
         // `stack.consume` counts as an item use (`Stats.ITEM_USED`), as upstream.
-        player.award_stat(host, StatType::Used, &item, 1);
+        let item_id = item.id(host);
+        player.award_stat(host, StatType::Used, &item_id, 1);
         // Upstream answers `SUCCESS`; a server-only block Part cannot swing the client's
         // prediction, so the answer is the one that swings the server's hand (`notes.md`).
         Some(InteractionResult::SuccessServer)
@@ -96,8 +104,8 @@ struct ResetKeyTooltip;
 #[mod_api::horizon_part]
 impl ItemPart for ResetKeyTooltip {
     fn tooltip(&self, _host: &dyn ClientHost, event: &mut TooltipEvent<'_>) {
-        // Attached by tag, so this runs only for tag members; the tag is the
-        // filter `runtime::tooltip_applies` used to apply per item key.
+        // Attached by tag, so this runs only for tag members (the same tag the
+        // reset reads).
         event
             .lines
             .push((Text::translate(runtime::TOOLTIP_KEY, Vec::new()), GOLD));
@@ -276,5 +284,25 @@ mod tests {
     #[test]
     fn the_tooltip_line_is_gold() {
         assert_eq!(GOLD, 0xFF00_AAFF);
+    }
+
+    /// The tooltip line is a translate key, so the rendered text is the active
+    /// language's: every carried lang file must translate it, with the jar's
+    /// own text (the translations are carried, never retranslated by us).
+    #[test]
+    fn the_carried_lang_files_translate_the_tooltip_key() {
+        let files = [
+            ("en_us", "Can Reset Trial Vaults"),
+            ("pt_br", "Pode Resetar os Cofres de Teste"),
+        ];
+        for (code, line) in files {
+            let dir = env!("CARGO_MANIFEST_DIR");
+            let path = format!("{dir}/assets/repeatable_trial_vaults/lang/{code}.json");
+            let Ok(json) = std::fs::read_to_string(&path) else {
+                panic!("cannot read the carried lang file {path}");
+            };
+            let expected = format!("\"{}\": \"{line}\"", runtime::TOOLTIP_KEY);
+            assert!(json.contains(&expected), "{code}.json lacks {expected}");
+        }
     }
 }
